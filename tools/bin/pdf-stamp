@@ -1,0 +1,160 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pypdf>=5", "reportlab>=4"]
+# ///
+"""PDF にスタンプ風の文字（DRAFT・社外秘など）を重ねる。
+
+使い方:
+  pdf-stamp 資料.pdf                       # 中央に大きく斜めの DRAFT
+  pdf-stamp 資料.pdf -t 社外秘              # 日本語も可
+  pdf-stamp 資料.pdf -p top-right -s small  # 右上に小さく押印風
+  pdf-stamp 資料.pdf --pages 1 -o out.pdf  # 1 ページ目だけ、出力先指定
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import logging
+import sys
+from pathlib import Path
+
+from pypdf import PdfReader, PdfWriter
+from reportlab.lib.colors import Color
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfgen import canvas
+
+PRESETS = {
+    # name: (font size, default angle, default opacity)
+    "large": (84, 30.0, 0.35),
+    "medium": (48, 20.0, 0.6),
+    "small": (28, 10.0, 0.85),
+}
+POSITIONS = ["center", "top-left", "top-right", "bottom-left", "bottom-right"]
+COLORS = {
+    "red": (0.85, 0.07, 0.10),
+    "blue": (0.10, 0.25, 0.75),
+    "green": (0.10, 0.55, 0.25),
+    "gray": (0.40, 0.40, 0.40),
+    "black": (0.0, 0.0, 0.0),
+}
+
+
+def parse_color(value: str) -> tuple[float, float, float]:
+    if value in COLORS:
+        return COLORS[value]
+    hex_value = value.lstrip("#")
+    if len(hex_value) == 6:
+        return tuple(int(hex_value[i : i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+    raise argparse.ArgumentTypeError(f"色は {', '.join(COLORS)} か #RRGGBB で指定: {value}")
+
+
+def parse_pages(spec: str | None, count: int) -> set[int]:
+    if not spec:
+        return set(range(count))
+    pages: set[int] = set()
+    for part in spec.split(","):
+        if "-" in part:
+            a, b = part.split("-", 1)
+            pages.update(range(int(a) - 1, int(b)))
+        else:
+            pages.add(int(part) - 1)
+    return {p for p in pages if 0 <= p < count}
+
+
+def pick_font(text: str) -> str:
+    if text.isascii():
+        return "Helvetica-Bold"
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiKakuGo-W5"))
+    return "HeiseiKakuGo-W5"
+
+
+def make_overlay(w: float, h: float, args: argparse.Namespace) -> PdfReader:
+    size, _, _ = PRESETS[args.size]
+    font = pick_font(args.text)
+    text_w = pdfmetrics.stringWidth(args.text, font, size)
+    pad_x, pad_y = size * 0.687, size * 0.274  # DRAFT・large で 400×130pt の横長の枠になる比率
+    bw, bh = text_w + pad_x * 2, size + pad_y * 2
+    outer, inner, gap = size * 0.095, size * 0.03, size * 0.155
+
+    margin = 36 + max(bw, bh) / 2
+    cx = {"left": margin, "right": w - margin}.get(args.position.split("-")[-1], w / 2)
+    cy = {"top": h - margin, "bottom": margin}.get(args.position.split("-")[0], h / 2)
+
+    r, g, b = args.color
+    color = Color(r, g, b, alpha=args.opacity)
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(w, h))
+    c.translate(cx, cy)
+    c.rotate(args.angle)
+    c.setStrokeColor(color)
+    c.setFillColor(color)
+    if args.border != "none":
+        c.setLineWidth(outer)
+        c.roundRect(-bw / 2, -bh / 2, bw, bh, size * 0.16, stroke=1, fill=0)
+        if args.border == "double":
+            c.setLineWidth(inner)
+            c.roundRect(-bw / 2 + gap, -bh / 2 + gap, bw - gap * 2, bh - gap * 2, size * 0.1, stroke=1, fill=0)
+    c.setFont(font, size)
+    c.drawCentredString(0, -size * 0.36, args.text)
+    c.save()
+    buf.seek(0)
+    return PdfReader(buf)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="PDF にスタンプ風の文字を重ねる")
+    p.add_argument("input", type=Path)
+    p.add_argument("-o", "--output", type=Path, help="出力先（省略時は <元の名前>_stamp.pdf）")
+    p.add_argument("-t", "--text", default="DRAFT", help="文字（既定: DRAFT）")
+    p.add_argument("-p", "--position", choices=POSITIONS, default="center")
+    p.add_argument("-s", "--size", choices=list(PRESETS), default=None, help="既定: center は large、他は small")
+    p.add_argument("-a", "--angle", type=float, help="傾き（度、反時計回り）")
+    p.add_argument("--opacity", type=float, help="不透明度 0〜1")
+    p.add_argument("-c", "--color", type=parse_color, default="red", help="red/blue/green/gray/black か #RRGGBB")
+    p.add_argument("--border", choices=["double", "single", "none"], default="double")
+    p.add_argument("--pages", help="対象ページ（例: 1 / 1,3 / 2-5）。省略時は全ページ")
+    p.add_argument("-f", "--force", action="store_true", help="出力先が既にあれば上書き")
+    args = p.parse_args()
+
+    if isinstance(args.color, str):
+        args.color = parse_color(args.color)
+    args.size = args.size or ("large" if args.position == "center" else "small")
+    _, default_angle, default_opacity = PRESETS[args.size]
+    args.angle = default_angle if args.angle is None else args.angle
+    args.opacity = default_opacity if args.opacity is None else args.opacity
+
+    src: Path = args.input
+    if not src.is_file():
+        sys.exit(f"ファイルがありません: {src}")
+    out: Path = args.output or src.with_name(f"{src.stem}_stamp.pdf")
+    if out.resolve() == src.resolve():
+        sys.exit("入力と同じファイルには書き出せません")
+    if out.exists() and not args.force:
+        sys.exit(f"既にあります（上書きは -f）: {out}")
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    writer = PdfWriter(clone_from=str(src))
+    targets = parse_pages(args.pages, len(writer.pages))
+    cache: dict[tuple[float, float], PdfReader] = {}
+    for i, page in enumerate(writer.pages):
+        if i not in targets:
+            continue
+        if page.rotation:
+            page.transfer_rotation_to_content()  # 横向きページでも見た目どおりの位置に置く
+        box = page.mediabox
+        key = (float(box.width), float(box.height))
+        if key not in cache:
+            cache[key] = make_overlay(*key, args)
+        page.merge_page(cache[key].pages[0])
+
+    with out.open("wb") as f:
+        writer.write(f)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()

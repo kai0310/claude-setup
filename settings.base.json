@@ -1,0 +1,28 @@
+{
+  "cleanupPeriodDays": 365,
+  "attribution": { "commit": "", "pr": "", "sessionUrl": false },
+  "permissions": { "defaultMode": "bypassPermissions" },
+  "skipDangerousModePermissionPrompt": true,
+  "remoteControlAtStartup": true,
+  "agentPushNotifEnabled": true,
+  "model": "opus",
+  "advisorModel": "fable",
+  "switchModelsOnFlag": true,
+  "language": "japanese",
+  "tui": "fullscreen",
+  "theme": "dark",
+  "fileCheckpointingEnabled": true,
+  "showTurnDuration": true,
+  "statusLine": { "type": "command", "command": "~/.claude/statusline.sh" },
+  "extraKnownMarketplaces": {
+    "claude-plugins-official": { "source": { "source": "github", "repo": "anthropics/claude-plugins-official" } },
+    "remotion": { "source": { "source": "github", "repo": "remotion-dev/claude-code-plugin" } },
+    "googlechrome": { "source": { "source": "github", "repo": "GoogleChrome/modern-web-guidance" } },
+    "claude-code-warp": { "source": { "source": "github", "repo": "warpdotdev/claude-code-warp" } }
+  },
+  "enabledPlugins": {
+    "remotion@remotion": true,
+    "modern-web-guidance@googlechrome": true,
+    "warp@claude-code-warp": true
+  }
+}

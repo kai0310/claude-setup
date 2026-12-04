@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""最近の Claude Code セッションを一覧し、Ghostty の新しいタブで再開する。
+
+usage:
+  claude-sessions [list] [--hours H] [--closed] [--json]
+  claude-sessions open <番号|sessionId>... [--tab|--window|--split]
+
+- list: 直近 H 時間（既定 48）に更新されたセッションを新しい順に表示する。
+        --closed で実行中のものを除く（タブを閉じて消えたセッションの候補）。
+- open: list の番号か sessionId を指定し、元の作業ディレクトリで `claude --resume` する。
+"""
+import json
+import os
+import sys
+import time
+import subprocess
+from pathlib import Path
+
+HOME = Path.home()
+PROJECTS = HOME / ".claude" / "projects"
+REGISTRY = HOME / ".claude" / "sessions"
+CACHE = HOME / ".claude" / "state" / "claude-sessions-last.json"
+LAUNCHER = HOME / ".claude" / "bin" / "claude-new-session"
+
+
+def running_sessions() -> dict[str, int]:
+    """実行中セッションの sessionId -> pid。"""
+    out: dict[str, int] = {}
+    for f in REGISTRY.glob("*.json"):
+        try:
+            d = json.loads(f.read_text())
+            pid = int(d["pid"])
+            os.kill(pid, 0)
+            out[d["sessionId"]] = pid
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            continue
+    return out
+
+
+def last_record(data: bytes, marker: bytes) -> dict | None:
+    i = data.rfind(marker)
+    if i < 0:
+        return None
+    start = data.rfind(b"\n", 0, i) + 1
+    end = data.find(b"\n", i)
+    try:
+        return json.loads(data[start : end if end >= 0 else None])
+    except json.JSONDecodeError:
+        return None
+
+
+def first_value(data: bytes, key: bytes) -> str | None:
+    marker = b'"' + key + b'":"'
+    i = data.find(marker)
+    if i < 0:
+        return None
+    j = i + len(marker)
+    k = data.find(b'"', j)
+    return data[j:k].decode("utf-8", "replace")
+
+
+def first_prompt(data: bytes) -> str | None:
+    for line in data.split(b"\n", 4000):
+        if b'"type":"user"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if d.get("isMeta") or d.get("isSidechain"):
+            continue
+        c = d.get("message", {}).get("content")
+        if isinstance(c, str) and not c.startswith("<"):
+            return c.strip().splitlines()[0][:60]
+    return None
+
+
+def collect(hours: float) -> list[dict]:
+    since = time.time() - hours * 3600
+    running = running_sessions()
+    rows = []
+    for f in PROJECTS.glob("*/*.jsonl"):
+        try:
+            mtime = f.stat().st_mtime
+        except OSError:
+            continue
+        if mtime < since:
+            continue
+        data = f.read_bytes()
+        if b'"type":"user"' not in data:
+            continue  # 会話が始まっていない
+        sid = f.stem
+        custom = last_record(data, b'"type":"custom-title"')
+        ai = last_record(data, b'"type":"ai-title"')
+        title = (
+            (custom or {}).get("customTitle")
+            or (custom or {}).get("title")
+            or (ai or {}).get("aiTitle")
+            or first_prompt(data)
+            or "(無題)"
+        )
+        rows.append(
+            {
+                "sessionId": sid,
+                "cwd": first_value(data, b"cwd") or "",
+                "title": title,
+                "updated": mtime,
+                "running": sid in running,
+                "pid": running.get(sid),
+            }
+        )
+    rows.sort(key=lambda r: r["updated"], reverse=True)
+    return rows
+
+
+def fmt_time(t: float) -> str:
+    lt = time.localtime(t)
+    today = time.localtime()
+    if lt.tm_yday == today.tm_yday and lt.tm_year == today.tm_year:
+        return time.strftime("今日 %H:%M", lt)
+    return time.strftime("%m/%d %H:%M", lt)
+
+
+def cmd_list(args: list[str]) -> None:
+    hours = 48.0
+    closed = "--closed" in args
+    as_json = "--json" in args
+    if "--hours" in args:
+        hours = float(args[args.index("--hours") + 1])
+    rows = collect(hours)
+    if closed:
+        rows = [r for r in rows if not r["running"]]
+    for i, r in enumerate(rows, 1):
+        r["no"] = i
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    CACHE.write_text(json.dumps(rows, ensure_ascii=False))
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    if not rows:
+        print(f"直近 {hours:g} 時間に該当するセッションはありません")
+        return
+    for r in rows:
+        state = "実行中" if r["running"] else "終了  "
+        proj = r["cwd"].replace(str(HOME), "~")
+        print(f"{r['no']:>3}. [{state}] {fmt_time(r['updated'])}  {r['title']}")
+        print(f"      {proj}  ({r['sessionId']})")
+
+
+def cmd_open(args: list[str]) -> None:
+    mode = "--tab"
+    targets = []
+    for a in args:
+        if a in ("--tab", "--window", "--split"):
+            mode = a
+        else:
+            targets.append(a)
+    if not targets:
+        sys.exit("番号か sessionId を指定してください")
+    cached = json.loads(CACHE.read_text()) if CACHE.exists() else []
+    by_no = {str(r["no"]): r for r in cached}
+    by_id = {r["sessionId"]: r for r in cached}
+    need_scan = [t for t in targets if t not in by_no and t not in by_id]
+    if need_scan:
+        for r in collect(24 * 365):
+            by_id.setdefault(r["sessionId"], r)
+    running = running_sessions()
+    for t in targets:
+        r = by_no.get(t) or by_id.get(t)
+        if not r:
+            print(f"見つかりません: {t}", file=sys.stderr)
+            continue
+        if r["sessionId"] in running:
+            print(f"実行中のためスキップ: {r['title']} (pid {running[r['sessionId']]})")
+            continue
+        cwd = r["cwd"] if r["cwd"] and Path(r["cwd"]).is_dir() else str(HOME)
+        subprocess.run(
+            [str(LAUNCHER), mode, "--dir", cwd, "--resume", r["sessionId"]],
+            check=False,
+        )
+        print(f"再開: {r['title']}  ({cwd})")
+        # Ghostty がタブを順に作れるよう少し待つ
+        time.sleep(0.5)
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    if argv and argv[0] == "open":
+        cmd_open(argv[1:])
+    elif argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+    else:
+        cmd_list(argv[1:] if argv and argv[0] == "list" else argv)
+
+
+if __name__ == "__main__":
+    main()

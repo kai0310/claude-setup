@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""書類の束の一番上に置く表紙（A4 縦、1 ページ 1 枚）を PDF で作る。
+
+白地に黒で、上に番号、区切り線、その下に大きな太字の見出しを置く。見出しの書き出しの
+高さはどのページも同じにそろえる。書体（ヒラギノ角ゴ）は PDF に埋め込む。
+
+使い方:
+  pdf-cover "01・03:本人確認書類/代表者個人資産" "02:法人預金口座" "04:事業所関連契約書"
+  pdf-cover "05:取引先契約書" -o ~/Downloads/表紙_05.pdf
+  pdf-cover "01:本人確認書類" --footer "株式会社サンプル　2026年12月"
+  pdf-cover "01:本人確認書類" "02:法人預金口座" --back-blank   # 両面印刷用に裏を白紙に
+
+ページの書き方: "番号:見出し"。見出しの "/" は改行。番号を付けないときは見出しだけ書く。
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CHROME_CANDIDATES = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+]
+
+CSS = """
+@page{size:A4;margin:0}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;color:#111}
+.p{position:relative;width:210mm;height:297mm;page-break-after:always;padding:%(top)smm 28mm 0}
+.p:last-child{page-break-after:auto}
+.n{font-size:30pt;font-weight:600;letter-spacing:.08em;color:#444;margin-bottom:10mm}
+.rule{height:1.2mm;background:#111;width:100%%;margin-bottom:12mm}
+.t{font-size:%(size)spt;font-weight:700;line-height:1.45;letter-spacing:.04em}
+.t span{display:block}
+.f{position:absolute;left:28mm;right:28mm;bottom:22mm;font-size:12pt;color:#444;letter-spacing:.06em}
+"""
+
+
+def parse_page(spec: str) -> tuple[str, list[str]]:
+    """"番号:見出し/2行目" を (番号, [行, ...]) に分ける。全角の "：" も区切りに使える。"""
+    spec = spec.replace("：", ":", 1) if ":" not in spec else spec
+    number, sep, title = spec.partition(":")
+    if not sep:
+        number, title = "", spec
+    lines = [s.strip() for s in title.split("/") if s.strip()]
+    if not lines:
+        sys.exit(f"見出しが空です: {spec!r}")
+    return number.strip(), lines
+
+
+def build_html(pages: list[tuple[str, list[str]]], args: argparse.Namespace) -> str:
+    sections = []
+    blank = '<section class="p"></section>'
+    footer = f'<div class="f">{html.escape(args.footer)}</div>' if args.footer else ""
+    for number, lines in pages:
+        title = "".join(f"<span>{html.escape(s)}</span>" for s in lines)
+        sections.append(
+            f'<section class="p"><div class="n">{html.escape(number) or "&#8203;"}</div>'
+            f'<div class="rule"></div><div class="t">{title}</div>{footer}</section>'
+        )
+        if args.back_blank:
+            sections.append(blank)
+    css = CSS % {"top": args.top, "size": args.size}
+    return (
+        '<!DOCTYPE html><html lang="ja"><meta charset="utf-8">'
+        f"<style>{css}</style><body>{''.join(sections)}</body></html>"
+    )
+
+
+def find_chrome() -> str:
+    for c in CHROME_CANDIDATES:
+        if Path(c).exists():
+            return c
+    found = shutil.which("google-chrome") or shutil.which("chromium")
+    if found:
+        return found
+    sys.exit("Chrome（または Chromium / Edge）が見つかりません")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(
+        description="書類の束に付ける表紙を PDF で作る（A4 縦、1 ページ 1 枚）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__.split("使い方:", 1)[1],
+    )
+    p.add_argument("pages", nargs="+", help='"番号:見出し"（"/" で改行）。1 つが 1 ページ')
+    p.add_argument("-o", "--output", type=Path, default=Path("表紙.pdf"), help="出力先（既定: ./表紙.pdf）")
+    p.add_argument("--footer", help="全ページの下に小さく入れる文字（会社名・日付など）")
+    p.add_argument("--size", type=float, default=40, help="見出しの文字の大きさ pt（既定: 40）")
+    p.add_argument("--top", type=float, default=95, help="番号を置く高さ。上端からの mm（既定: 95）")
+    p.add_argument("--back-blank", action="store_true", help="各表紙の後ろに白紙を入れる（両面印刷用）")
+    p.add_argument("-f", "--force", action="store_true", help="出力先が既にあれば上書き")
+    args = p.parse_args()
+
+    out: Path = args.output.expanduser()
+    if out.exists() and not args.force:
+        sys.exit(f"既にあります（上書きは -f）: {out}")
+    pages = [parse_page(s) for s in args.pages]
+
+    chrome = find_chrome()
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "cover.html"
+        pdf = Path(tmp) / "cover.pdf"
+        src.write_text(build_html(pages, args), encoding="utf-8")
+        subprocess.run(
+            [
+                chrome, "--headless", "--disable-gpu", "--no-pdf-header-footer",
+                f"--user-data-dir={tmp}/profile", f"--print-to-pdf={pdf}", src.as_uri(),
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+        )
+        if not pdf.exists() or pdf.stat().st_size == 0:
+            sys.exit("PDF を作れませんでした（Chrome の印刷に失敗）")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(pdf, out)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()

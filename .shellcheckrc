@@ -1,0 +1,4 @@
+# メッセージ中の ~ は表示用（展開しない）
+disable=SC2088
+disable=SC1091
+disable=SC2209

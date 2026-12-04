@@ -1,0 +1,5 @@
+# marketplace のソース  インストールするプラグイン（なければ -）
+anthropics/claude-plugins-official  -
+remotion-dev/claude-code-plugin     remotion@remotion
+GoogleChrome/modern-web-guidance    modern-web-guidance@googlechrome
+warpdotdev/claude-code-warp         warp@claude-code-warp

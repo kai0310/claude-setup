@@ -1,0 +1,64 @@
+#!/bin/bash
+# Ghostty の新しいタブ/ウィンドウ/分割で Claude Code の対話セッションを起動する
+# usage: claude-new-session [--tab|--window|--split] [--dir DIR] [--resume SESSION_ID] [--] [PROMPT...]
+# 成功すると、開いた terminal の ID を表示する
+set -euo pipefail
+
+mode=tab
+dir="$PWD"
+resume=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --tab) mode=tab; shift ;;
+    --window) mode=window; shift ;;
+    --split) mode=split; shift ;;
+    --dir) dir="$2"; shift 2 ;;
+    --resume) resume="$2"; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+prompt="$*"
+
+dir="$(cd "$dir" && pwd)" || { echo "ディレクトリがありません: $dir" >&2; exit 1; }
+
+# Ghostty の initial input は非 ASCII が化けるため、ASCII だけで組み立てる
+# スマホの Code アプリから続きを操作できるよう、常に Remote Control を有効にして起動する
+cmd="claude --remote-control"
+if [[ -n "$resume" ]]; then
+  [[ "$resume" =~ ^[A-Za-z0-9-]+$ ]] || { echo "不正な session id: $resume" >&2; exit 1; }
+  cmd="claude --remote-control --resume $resume"
+fi
+if [[ -n "$prompt" ]]; then
+  # プロンプトはファイル経由で渡す（日本語・記号のクォート問題を避ける）
+  pfile="$(mktemp "${TMPDIR:-/tmp}/claude-prompt.XXXXXX")"
+  printf '%s' "$prompt" > "$pfile"
+  # --remote-control は直後の引数をセッション名として受け取るので、プロンプトはオプションより前に置く
+  cmd="p=\"\$(cat '$pfile')\"; rm -f '$pfile'; claude \"\$p\" ${cmd#claude }"
+fi
+
+term_id=$(osascript - "$mode" "$dir" "$cmd" <<'APPLESCRIPT'
+on run argv
+  set theMode to item 1 of argv
+  set theDir to item 2 of argv
+  set theCmd to item 3 of argv
+  tell application "Ghostty"
+    activate
+    set cfg to new surface configuration
+    set initial working directory of cfg to theDir
+    set initial input of cfg to theCmd & linefeed
+    if theMode is "window" or (count of windows) is 0 then
+      set w to new window with configuration cfg
+      set t to focused terminal of selected tab of w
+    else if theMode is "split" then
+      set t to split (focused terminal of selected tab of front window) direction right with configuration cfg
+    else
+      set tb to new tab in front window with configuration cfg
+      set t to focused terminal of tb
+    end if
+    return id of t
+  end tell
+end run
+APPLESCRIPT
+)
+echo "起動しました: mode=$mode dir=$dir${resume:+ resume=$resume} terminal=$term_id"
