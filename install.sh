@@ -83,7 +83,7 @@ parse_args() {
         usage
         exit 0
         ;;
-      *) die "不明なオプション: $arg（--help で一覧）" ;;
+      *) die "不明なオプション: ${arg}（--help で一覧）" ;;
     esac
   done
 }

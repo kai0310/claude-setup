@@ -95,7 +95,10 @@ run
 check "消える" test ! -e "$T/.claude/skills/gone/SKILL.md"
 check "退避される" sh -c "ls '$T'/.claude/backups/*/skills/gone/SKILL.md"
 
-echo "6. 壊れた settings.json では止まる"
+echo "6. 不明なオプションは分かるエラーで止まる"
+check "メッセージが出る" sh -c "bash '$ROOT/install.sh' --bogus 2>&1 | grep -q '不明なオプション: --bogus'"
+
+echo "7. 壊れた settings.json では止まる"
 echo '{broken' >"$S"
 check "失敗で終わる" sh -c "! bash '$ROOT/install.sh' --no-brew --no-plugins --no-mcp"
 
