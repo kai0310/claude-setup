@@ -1,0 +1,176 @@
+#!/bin/bash
+# 開発中のサイトを Tailscale で HTTPS 公開する。
+#
+#   devshare 3000             tailnet の端末だけに公開（https://<この Mac>.ts.net:3000）。Ctrl-C で止める
+#   devshare 3000 --public    インターネットに公開（Funnel。ポートは 443 / 8443 / 10000 の空き）
+#   devshare 3000 --bg        止めずに残す（--public と併用可）
+#   devshare list             devshare で公開中のもの
+#   devshare stop [ポート|all] 止める（devshare が作ったものだけ。既定 all）
+#
+# dev-proxy（scripts/dev-proxy.mjs。ポート + 10000 で Host を localhost に書き換える）が動いていればそこを経由する。
+# Next.js の allowedDevOrigins や Vite の allowedHosts に ts.net の名前を足さなくてよい。
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/devshare"
+FUNNEL_PORTS=(443 8443 10000)
+PROXY_OFFSET=10000
+
+die() {
+  printf '\033[31mエラー:\033[0m %s\n' "$*" >&2
+  exit 1
+}
+warn() { printf '\033[33m注意:\033[0m %s\n' "$*" >&2; }
+
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+
+find_tailscale() {
+  if command -v tailscale >/dev/null 2>&1; then
+    command -v tailscale
+  elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+    echo /Applications/Tailscale.app/Contents/MacOS/Tailscale
+  else
+    die "Tailscale が見つかりません（https://tailscale.com/download）"
+  fi
+}
+TS="$(find_tailscale)"
+
+listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+
+host_name() {
+  "$TS" status --json | jq -r '.Self.DNSName | rtrimstr(".")'
+}
+
+# serve の設定で使われている HTTPS ポート（devshare 以外が作ったものも含む）
+used_https_ports() {
+  "$TS" serve status --json 2>/dev/null | jq -r '(.TCP // {}) | keys[]' 2>/dev/null || true
+}
+
+# 状態ファイル: $STATE_DIR/<公開ポート> に「種類 開発ポート」を書く
+record() {
+  mkdir -p "$STATE_DIR"
+  echo "$2 $3" >"$STATE_DIR/$1"
+}
+
+turn_off() {
+  local https_port="$1" kind dev
+  read -r kind dev <"$STATE_DIR/$https_port" || return 0
+  "$TS" "$kind" --https="$https_port" off >/dev/null 2>&1 || true
+  rm -f "$STATE_DIR/$https_port"
+  echo "止めた: :${https_port}（localhost:${dev}）"
+}
+
+cmd_list() {
+  local f found=0 host kind dev
+  host="$(host_name)"
+  for f in "$STATE_DIR"/*; do
+    [ -e "$f" ] || continue
+    read -r kind dev <"$f"
+    found=1
+    if [ "$kind" = funnel ]; then
+      echo "インターネット  https://$host:$(basename "$f") → localhost:$dev"
+    else
+      echo "tailnet         https://$host:$(basename "$f") → localhost:$dev"
+    fi
+  done
+  [ "$found" = 1 ] || echo "公開中のものはありません"
+}
+
+cmd_stop() {
+  local target="${1:-all}" f
+  if [ "$target" = all ]; then
+    for f in "$STATE_DIR"/*; do
+      [ -e "$f" ] && turn_off "$(basename "$f")"
+    done
+    return 0
+  fi
+  # 公開ポートでも開発ポートでも指定できる
+  if [ -f "$STATE_DIR/$target" ]; then
+    turn_off "$target"
+    return 0
+  fi
+  for f in "$STATE_DIR"/*; do
+    [ -e "$f" ] || continue
+    [ "$(cut -d' ' -f2 "$f")" = "$target" ] && turn_off "$(basename "$f")" && return 0
+  done
+  die "devshare で公開中の :$target はありません（devshare list）"
+}
+
+cmd_share() {
+  local dev="$1" public="$2" bg="$3" kind=serve https_port upstream host url p sleeper=""
+  [[ "$dev" =~ ^[0-9]+$ ]] || die "ポート番号を指定してください（例: devshare 3000）"
+  listening "$dev" || warn "localhost:$dev で待ち受けているものがありません。開発サーバーを起動してから開いてください"
+
+  # dev-proxy が動いていれば経由する（Host を localhost に書き換えるため）
+  if listening $((dev + PROXY_OFFSET)); then
+    upstream="http://127.0.0.1:$((dev + PROXY_OFFSET))"
+  else
+    upstream="http://127.0.0.1:$dev"
+    warn "dev-proxy を経由できないので、Host が ts.net の名前のまま届きます（Vite の allowedHosts などで弾かれたら設定に足してください）"
+  fi
+
+  if [ "$public" = 1 ]; then
+    kind=funnel
+    https_port=""
+    for p in "${FUNNEL_PORTS[@]}"; do
+      used_https_ports | grep -qx "$p" || {
+        https_port="$p"
+        break
+      }
+    done
+    [ -n "$https_port" ] || die "Funnel のポート（${FUNNEL_PORTS[*]}）が全部使われています（devshare list / tailscale serve status）"
+  else
+    https_port="$dev"
+    used_https_ports | grep -qx "$https_port" && die "https の :$https_port は既に使われています（devshare stop ${https_port}）"
+  fi
+
+  "$TS" "$kind" --bg --https="$https_port" "$upstream" >/dev/null
+  record "$https_port" "$kind" "$dev"
+  host="$(host_name)"
+  url="https://$host"
+  [ "$https_port" != 443 ] && url="$url:$https_port"
+
+  echo ""
+  if [ "$public" = 1 ]; then
+    printf '\033[31m● インターネットに公開中\033[0m（URL を知っている人は誰でも開けます。認証はありません）\n'
+  else
+    printf '\033[32m● tailnet に公開中\033[0m（Tailscale に入っている端末だけが開けます）\n'
+  fi
+  echo "  $url  →  localhost:$dev"
+  printf '%s' "$url" | pbcopy 2>/dev/null && echo "  （URL をクリップボードにコピーしました）"
+  command -v qrencode >/dev/null 2>&1 && qrencode -t ANSIUTF8 -m 1 "$url"
+
+  if [ "$bg" = 1 ]; then
+    echo "  止めるとき: devshare stop $https_port"
+    return 0
+  fi
+  echo "  Ctrl-C で止めます"
+  trap 'kill "$sleeper" 2>/dev/null; echo; turn_off "$https_port"; exit 0' INT TERM HUP
+  while true; do
+    sleep 3600 &
+    sleeper=$!
+    wait "$sleeper" || true
+  done
+}
+
+main() {
+  command -v jq >/dev/null 2>&1 || die "jq が必要です（brew install jq）"
+  case "${1:-}" in
+    "" | -h | --help) usage ;;
+    list | ls) cmd_list ;;
+    stop | off) cmd_stop "${2:-all}" ;;
+    *)
+      local dev="$1" public=0 bg=0
+      shift
+      for a in "$@"; do
+        case "$a" in
+          --public) public=1 ;;
+          --bg) bg=1 ;;
+          *) die "不明なオプション: $a" ;;
+        esac
+      done
+      cmd_share "$dev" "$public" "$bg"
+      ;;
+  esac
+}
+
+main "$@"
