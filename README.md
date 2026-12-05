@@ -7,6 +7,8 @@ curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.s
 ```
 
 何度流しても同じ結果になる。上書きする既存ファイルは `~/.claude/backups/claude-setup-<日時>/` に退避する。
+前回入れたがリポジトリから消えたファイルも、退避してから片付ける（入れたものは `~/.claude/.claude-setup-manifest` に記録）。
+何が変わるかだけ見たいときは `--dry-run` を付ける。
 
 ## 入るもの
 
@@ -18,8 +20,8 @@ curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.s
 | agents | code-explore・implementer・heavy-implementer・test-runner |
 | skills | pdf-stamp・pdf-cover・new-session・restore-session |
 | コマンド | `~/.local/bin/pdf-stamp`・`pdf-cover`、`~/.claude/bin/claude-new-session`・`claude-sessions` |
-| プラグイン | remotion・modern-web-guidance・warp（`plugins.txt`） |
-| MCP（ユーザー全体） | chrome-devtools（隔離したヘッドレスの Chrome for Testing）、chrome-live（普段使いの Chrome に接続） |
+| プラグイン | remotion・modern-web-guidance・warp（`settings.base.json` の `enabledPlugins`） |
+| MCP（ユーザー全体） | chrome-devtools（隔離したヘッドレスの Chrome for Testing）、chrome-live（普段使いの Chrome に接続）。`mcp.json` の定義と違っていれば入れ直す |
 | 依存ツール | Homebrew があれば `jq` `uv` `poppler` `imagemagick` |
 
 ## オプション
@@ -30,6 +32,8 @@ curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.s
 
 | オプション | 内容 |
 | --- | --- |
+| `--dry-run` | 何が変わるかを表示するだけで、何も書き換えない |
+| `--no-claude` | Claude Code 本体が無くても入れない |
 | `--no-brew` | Homebrew で依存ツールを入れない |
 | `--no-plugins` | プラグインを入れない |
 | `--no-mcp` | MCP サーバーを入れない |
@@ -43,8 +47,28 @@ curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.s
 
 ## 設定を変えたいとき
 
-このリポジトリのファイルを直して push し、各 Mac で上のコマンドを流し直す。
+ふだん使っている Mac で設定を変えたら、リポジトリに取り込んで push し、ほかの Mac で上のコマンドを流し直す。
 
-- `home/` 以下は `~/.claude/` にそのままコピーする
-- `tools/bin/` は `~/.local/bin/` にコピーする
-- `settings.base.json` は `~/.claude/settings.json` にマージする
+```bash
+scripts/pull-local.sh   # ~/.claude の変更をリポジトリに取り込む
+git diff                # 公開して困るものが入っていないか確かめる
+```
+
+`pull-local.sh` はリポジトリに既にあるファイルと、`settings.base.json` に既にある値だけを更新する。手元にだけある設定や新しいスキル・エージェントは候補として表示するので、入れるものだけ手で足す（公開リポジトリなので、許可リストや private の設定が勝手に入らないようにしている）。
+
+| ファイル | 入れる先 |
+| --- | --- |
+| `home/` | `~/.claude/` にそのままコピー |
+| `tools/bin/` | `~/.local/bin/` |
+| `settings.base.json` | `~/.claude/settings.json` にマージ（プラグインもここから入れる） |
+| `mcp.json` | `claude mcp add-json --scope user`。`${CHROME_FOR_TESTING}` は実行ファイルのパスに置き換わる |
+| `extras/global-tasks/` | `--with-global-tasks` のときだけ |
+
+## 開発
+
+```bash
+scripts/lint.sh   # shellcheck・shfmt・JSON の検査
+tests/test.sh     # 一時的な HOME で install.sh を流して確かめる（claude と npx はスタブ）
+```
+
+push と pull request で GitHub Actions（macOS）が同じものを流す。

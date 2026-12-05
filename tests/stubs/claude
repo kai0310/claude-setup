@@ -1,0 +1,11 @@
+#!/bin/bash
+# テスト用の claude。呼ばれた引数を記録し、MCP の追加・削除だけは ~/.claude.json に反映する
+echo "$*" >>"$HOME/claude-calls.log"
+f="$HOME/.claude.json"
+[ -f "$f" ] || echo '{}' >"$f"
+case "$1 $2" in
+  "plugin list") echo '[{"id":"remotion@remotion"}]' ;;
+  "mcp add-json") tmp=$(jq --arg n "$5" --argjson s "$6" '.mcpServers[$n] = $s' "$f") && echo "$tmp" >"$f" ;;
+  "mcp remove") tmp=$(jq --arg n "$5" 'del(.mcpServers[$n])' "$f") && echo "$tmp" >"$f" ;;
+esac
+exit 0

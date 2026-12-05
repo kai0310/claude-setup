@@ -1,0 +1,21 @@
+{
+  "chrome-devtools": {
+    "description": "隔離したヘッドレスの Chrome for Testing で動作確認する",
+    "requires": "chrome-for-testing",
+    "server": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "chrome-devtools-mcp@1.10.1", "--isolated", "--headless", "--viewport", "1440x900", "--executablePath", "${CHROME_FOR_TESTING}"],
+      "env": {}
+    }
+  },
+  "chrome-live": {
+    "description": "普段使いの Chrome に繋ぐ（Chrome 側で remote debugging の許可が要る）",
+    "server": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "chrome-devtools-mcp@1.10.1", "--autoConnect"],
+      "env": {}
+    }
+  }
+}
