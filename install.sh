@@ -37,6 +37,7 @@ CLAUDE_JSON="$HOME/.claude.json"
 MANIFEST="$CLAUDE_DIR/.claude-setup-manifest"
 BACKUP_DIR="$CLAUDE_DIR/backups/claude-setup-$(date +%Y%m%d-%H%M%S)"
 BREW_DEPS=(jq uv poppler imagemagick)
+ORIG_PATH="$PATH" # install_claude で ~/.local/bin を足す前の PATH
 
 DRY_RUN=0 USE_BREW=1 USE_CLAUDE=1 USE_PLUGINS=1 USE_MCP=1 USE_GLOBAL_TASKS=0
 SRC="" CLAUDE_BIN=""
@@ -189,9 +190,16 @@ install_files() {
   done < <(cd "$SRC/home" && find . -type f ! -name '.DS_Store' | sed 's#^\./##' | sort)
 
   info "コマンドを $(short "$BIN_DIR") に入れる"
-  local f
+  local f name other
   for f in "$SRC"/tools/bin/*; do
-    install_file "$f" "$BIN_DIR/$(basename "$f")"
+    name="$(basename "$f")"
+    # 別の場所（pdf-tools へのリンクなど）に既にあれば、二重に置かずそちらを使う
+    other="$(PATH="$ORIG_PATH" command -v "$name" || true)"
+    if [ -n "$other" ] && [ "$other" != "$BIN_DIR/$name" ]; then
+      echo "  そのまま（別の場所にある）: $(short "$other")"
+      continue
+    fi
+    install_file "$f" "$BIN_DIR/$name"
   done
 }
 

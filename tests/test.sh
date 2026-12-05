@@ -6,7 +6,7 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T"
 JQ_DIR="$(dirname "$(command -v jq)")"
-export PATH="$ROOT/tests/stubs:/usr/bin:/bin:/usr/sbin:/sbin:$JQ_DIR"
+export PATH="$T/otherbin:$ROOT/tests/stubs:/usr/bin:/bin:/usr/sbin:/sbin:$JQ_DIR"
 
 FAIL=0
 ok() { printf '  \033[32mok\033[0m %s\n' "$1"; }
@@ -33,6 +33,9 @@ echo 'SYNC_MODEL=sonnet' >"$T/.claude/global-tasks/config.env"
 CFT="$T/.cache/chrome-for-testing/current/Google Chrome for Testing.app/Contents/MacOS"
 mkdir -p "$CFT" && touch "$CFT/Google Chrome for Testing" && chmod +x "$CFT/Google Chrome for Testing"
 
+# pdf-cover は別の場所に既にある（~/bin から pdf-tools にリンクしている形）
+mkdir -p "$T/otherbin" && printf '#!/bin/sh\n' >"$T/otherbin/pdf-cover" && chmod +x "$T/otherbin/pdf-cover"
+
 # スキルのディレクトリが別のリポジトリへのリンクになっている（pdf-tools を ~/.claude/skills にリンクしている形）
 mkdir -p "$T/ext/pdf-stamp" "$T/.claude/skills"
 echo external >"$T/ext/pdf-stamp/SKILL.md"
@@ -57,6 +60,7 @@ check "スキルが入る" test -f "$T/.claude/skills/pdf-cover/SKILL.md"
 check "リンク先のリポジトリは書き換えない" grep -qx external "$T/ext/pdf-stamp/SKILL.md"
 check "リンク先のファイルを退避しない" sh -c "! ls '$T'/.claude/backups/*/skills/pdf-stamp"
 check "コマンドが実行可能" test -x "$T/.local/bin/pdf-stamp"
+check "別の場所にあるコマンドは二重に置かない" test ! -e "$T/.local/bin/pdf-cover"
 check "CLAUDE.md を退避" sh -c "grep -qx old '$T'/.claude/backups/*/CLAUDE.md"
 check "settings.json を退避" sh -c "ls '$T'/.claude/backups/*/settings.json"
 check "入れていないプラグインだけ install" sh -c "grep -q 'plugin install warp@claude-code-warp' '$T/claude-calls.log' && ! grep -q 'plugin install remotion' '$T/claude-calls.log'"
