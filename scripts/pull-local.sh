@@ -17,6 +17,10 @@ pull() {
   if [ -n "$expr" ]; then sed "$expr" "$from" >"$tmp"; else cat "$from" >"$tmp"; fi
   if cmp -s "$tmp" "$to"; then
     rm -f "$tmp"
+  elif ! git diff --quiet HEAD -- "$to" 2>/dev/null; then
+    # リポジトリ側で直していてまだコミットしていないものは、手元の古い版で消さない
+    rm -f "$tmp"
+    echo "  飛ばした（リポジトリ側に未コミットの変更あり。手元へは install.sh で入れる）: $to" >&2
   else
     mv "$tmp" "$to"
     echo "  取り込んだ: $to"

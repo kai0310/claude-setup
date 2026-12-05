@@ -6,6 +6,9 @@
 #   devshare 3000 --bg        止めずに残す（--public と併用可）
 #   devshare list             devshare で公開中のもの
 #   devshare stop [ポート|all] 止める（devshare が作ったものだけ。既定 all）
+#   devshare allow [ディレクトリ] Next.js の .env.local の DEV_ORIGINS にこの Mac の ts.net の名前を足す
+#                             （.env.local が git の対象外でなければ .git/info/exclude に足す。next.config 側は
+#                             allowedDevOrigins で process.env.DEV_ORIGINS を読むようにしておく）
 #
 # dev-proxy（scripts/dev-proxy.mjs。ポート + 10000 で Host を localhost に書き換える）が動いていればそこを経由する。
 # Next.js の allowedDevOrigins や Vite の allowedHosts に ts.net の名前を足さなくてよい。
@@ -21,7 +24,7 @@ die() {
 }
 warn() { printf '\033[33m注意:\033[0m %s\n' "$*" >&2; }
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
 
 find_tailscale() {
   if command -v tailscale >/dev/null 2>&1; then
@@ -95,6 +98,65 @@ cmd_stop() {
   die "devshare で公開中の :$target はありません（devshare list）"
 }
 
+# Next.js の allowedDevOrigins に渡すホスト名を、git に入らない .env.local に書く
+cmd_allow() {
+  local dir="${1:-.}" root config host env current merged exclude rel needs_nl=0
+  dir="$(cd "$dir" && pwd)" || die "ディレクトリがありません: $1"
+  root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+  # next.config はカレントか、git のルートにあるものを使う
+  for d in "$dir" "$root"; do
+    [ -n "$d" ] || continue
+    config="$(find "$d" -maxdepth 1 -name 'next.config.*' | head -1)"
+    [ -n "$config" ] && dir="$d" && break
+  done
+  [ -n "$config" ] || die "next.config が見つかりません（Next.js のプロジェクトのディレクトリで実行してください）"
+  host="$(host_name)"
+  env="$dir/.env.local"
+
+  # 1. .env.local がコミットされない状態か確かめる
+  if [ -n "$root" ]; then
+    if git -C "$dir" ls-files --error-unmatch .env.local >/dev/null 2>&1; then
+      die ".env.local が git で管理されています。ホスト名がコミットされるので書きません"
+    fi
+    if ! git -C "$dir" check-ignore -q .env.local; then
+      exclude="$(git -C "$dir" rev-parse --path-format=absolute --git-path info/exclude)"
+      mkdir -p "$(dirname "$exclude")"
+      if [ "$dir" = "$root" ]; then rel=/.env.local; else rel="/${dir#"$root"/}/.env.local"; fi
+      echo "$rel" >>"$exclude"
+      echo "git の対象外にした: .env.local（${exclude/#$HOME/~} に追記。コミットされないファイル）"
+    fi
+  fi
+
+  # 2. DEV_ORIGINS にホスト名を足す（既にあれば何もしない）
+  current="$(sed -n 's/^DEV_ORIGINS=//p' "$env" 2>/dev/null | tail -1 | tr -d "\"'")"
+  if tr ',' '\n' <<<"$current" | sed 's/^ *//; s/ *$//' | grep -qxF "$host"; then
+    echo "入っている: DEV_ORIGINS に $host"
+  else
+    merged="${current:+$current,}$host"
+    if grep -qs '^DEV_ORIGINS=' "$env"; then
+      sed -i '' "s|^DEV_ORIGINS=.*|DEV_ORIGINS=$merged|" "$env"
+    else
+      # 末尾に改行が無いファイルなら、先に改行を足してから書く
+      [ -s "$env" ] && [ -n "$(tail -c1 "$env")" ] && needs_nl=1
+      {
+        [ "$needs_nl" = 1 ] && echo
+        echo "# 開発サーバーを開いてよい Origin（next.config の allowedDevOrigins が読む。カンマ区切り）"
+        echo "DEV_ORIGINS=$merged"
+      } >>"$env"
+    fi
+    echo "足した: ${env/#$HOME/~} の DEV_ORIGINS=$merged"
+  fi
+
+  # 3. next.config が DEV_ORIGINS を読んでいるか
+  if grep -q 'DEV_ORIGINS' "$config"; then
+    echo "${config##*/} は DEV_ORIGINS を読んでいます。開発サーバーを起動し直すと効きます"
+  else
+    warn "${config##*/} が DEV_ORIGINS を読んでいません。nextConfig に次を足してください（ホスト名は入らないのでコミットしてよい）"
+    # shellcheck disable=SC2016 # 表示する TypeScript
+    echo '  allowedDevOrigins: process.env.DEV_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean),'
+  fi
+}
+
 cmd_share() {
   local dev="$1" public="$2" bg="$3" kind=serve https_port upstream host url p sleeper=""
   [[ "$dev" =~ ^[0-9]+$ ]] || die "ポート番号を指定してください（例: devshare 3000）"
@@ -158,6 +220,7 @@ main() {
     "" | -h | --help) usage ;;
     list | ls) cmd_list ;;
     stop | off) cmd_stop "${2:-all}" ;;
+    allow) cmd_allow "${2:-.}" ;;
     *)
       local dev="$1" public=0 bg=0
       shift
