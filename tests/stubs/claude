@@ -1,7 +1,8 @@
 #!/bin/bash
 # テスト用の claude。呼ばれた引数を記録し、MCP の追加・削除だけは ~/.claude.json に反映する
-echo "$*" >>"$HOME/claude-calls.log"
-f="$HOME/.claude.json"
+# （CLAUDE_CONFIG_DIR があれば本物と同じくその中の .claude.json）
+echo "${CLAUDE_CONFIG_DIR:+CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR }$*" >>"$HOME/claude-calls.log"
+f="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
 [ -f "$f" ] || echo '{}' >"$f"
 case "$1 $2" in
   "plugin list") echo '[{"id":"remotion@remotion"}]' ;;

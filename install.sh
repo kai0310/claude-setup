@@ -20,6 +20,14 @@ Claude Code の設定一式を入れる（何度流しても同じ結果にな�
   --with-global-tasks  横断タスク台帳（Notion）のフックを入れる。~/.claude/global-tasks/config.env が必要
   -h, --help           これを表示する
 
+別の設定ディレクトリ（CLAUDE_CONFIG_DIR）を使う起動のしかたを作る
+  --config-dir=DIR     DIR に入れる（~/.claude 以外のとき、権限・Remote Control・テーマの設定だけを入れる。
+                       スキル・エージェント・プラグイン・MCP・横断タスク台帳は入れない）
+  --model=MODEL        settings.json の model をこれにする
+  --name=NAME          ~/.local/bin/NAME に、DIR の設定で claude を開くコマンドを作る（--config-dir と併用）
+
+  例: curl -fsSL .../install.sh | bash -s -- --config-dir=~/.claude-work --model=opus --name=claude-work
+
 上書き・削除するファイルは ~/.claude/backups/claude-setup-<日時>/ に退避する。
 
 環境変数
@@ -33,13 +41,14 @@ REPO="${CLAUDE_SETUP_REPO:-kai0310/claude-setup}"
 REF="${CLAUDE_SETUP_REF:-main}"
 CLAUDE_DIR="${CLAUDE_DIR:-$HOME/.claude}"
 BIN_DIR="$HOME/.local/bin"
-CLAUDE_JSON="$HOME/.claude.json"
-MANIFEST="$CLAUDE_DIR/.claude-setup-manifest"
-BACKUP_DIR="$CLAUDE_DIR/backups/claude-setup-$(date +%Y%m%d-%H%M%S)"
+CLAUDE_JSON="" MANIFEST="" BACKUP_DIR="" # setup_target で決める
 BREW_DEPS=(jq uv poppler imagemagick)
 ORIG_PATH="$PATH" # install_claude で ~/.local/bin を足す前の PATH
 
 DRY_RUN=0 USE_BREW=1 USE_CLAUDE=1 USE_PLUGINS=1 USE_MCP=1 USE_GLOBAL_TASKS=0
+PROFILE=0 MODEL="" LAUNCHER="" # PROFILE=1: ~/.claude 以外の設定ディレクトリに入れる
+# PROFILE=1 のときに settings.base.json から入れるキー（パスを含むものや好みの分かれるものは入れない）
+PROFILE_KEYS='{permissions: {defaultMode: .permissions.defaultMode}, skipDangerousModePermissionPrompt, remoteControlAtStartup, theme}'
 SRC="" CLAUDE_BIN=""
 TODO=()
 INSTALLED=()
@@ -79,6 +88,9 @@ parse_args() {
       --no-plugins) USE_PLUGINS=0 ;;
       --no-mcp) USE_MCP=0 ;;
       --with-global-tasks) USE_GLOBAL_TASKS=1 ;;
+      --config-dir=?*) CLAUDE_DIR="${arg#*=}" ;;
+      --model=?*) MODEL="${arg#*=}" ;;
+      --name=?*) LAUNCHER="${arg#*=}" ;;
       -h | --help)
         usage
         exit 0
@@ -86,6 +98,49 @@ parse_args() {
       *) die "不明なオプション: ${arg}（--help で一覧）" ;;
     esac
   done
+}
+
+# 入れる先を決める。~/.claude 以外なら、claude のサブコマンドもそこを使うよう CLAUDE_CONFIG_DIR を渡す
+setup_target() {
+  CLAUDE_DIR="${CLAUDE_DIR/#\~/$HOME}"
+  CLAUDE_DIR="${CLAUDE_DIR%/}"
+  case "$CLAUDE_DIR" in /*) ;; *) CLAUDE_DIR="$PWD/$CLAUDE_DIR" ;; esac
+  MANIFEST="$CLAUDE_DIR/.claude-setup-manifest"
+  BACKUP_DIR="$CLAUDE_DIR/backups/claude-setup-$(date +%Y%m%d-%H%M%S)"
+  if [ "$CLAUDE_DIR" = "$HOME/.claude" ]; then
+    CLAUDE_JSON="$HOME/.claude.json"
+    unset CLAUDE_CONFIG_DIR
+    [ -z "$LAUNCHER" ] || die "--name は --config-dir（~/.claude 以外）と一緒に使ってください"
+    return 0
+  fi
+  PROFILE=1
+  CLAUDE_JSON="$CLAUDE_DIR/.claude.json"
+  export CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
+  [ "$USE_GLOBAL_TASKS" = 0 ] || warn "横断タスク台帳は ~/.claude にしか入れられないので飛ばします"
+  USE_GLOBAL_TASKS=0 USE_PLUGINS=0 USE_MCP=0
+  BREW_DEPS=(jq)
+  if [ -n "$LAUNCHER" ] && [[ ! "$LAUNCHER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    die "--name に使えるのは英数字と . _ - だけです: $LAUNCHER"
+  fi
+  return 0
+}
+
+# --name のコマンドの中身を書き出す
+write_launcher() {
+  local dir="$CLAUDE_DIR"
+  # ホームの下なら $HOME からの形にしておく（ユーザー名の違う Mac にそのまま写せる）
+  case "$dir" in "$HOME"/*) dir="\$HOME/${dir#"$HOME"/}" ;; esac
+  {
+    echo '#!/bin/bash'
+    echo "# claude-setup（--config-dir）が作ったコマンド。この設定ディレクトリで Claude Code を開く"
+    echo "export CLAUDE_CONFIG_DIR=\"$dir\""
+    if [ -n "$MODEL" ]; then
+      printf 'exec claude --model %q "$@"\n' "$MODEL"
+    else
+      echo 'exec claude "$@"'
+    fi
+  } >"$1"
+  chmod 755 "$1"
 }
 
 # curl | bash で流されたときはリポジトリを一時ディレクトリに落として使う
@@ -183,6 +238,16 @@ write_manifest() {
 }
 
 install_files() {
+  if [ "$PROFILE" = 1 ]; then
+    [ -n "$LAUNCHER" ] || return 0
+    info "起動用のコマンドを $(short "$BIN_DIR") に入れる"
+    local tmp
+    tmp="$(mktemp)"
+    write_launcher "$tmp"
+    install_file "$tmp" "$BIN_DIR/$LAUNCHER"
+    rm -f "$tmp"
+    return 0
+  fi
   info "設定ファイルを $(short "$CLAUDE_DIR") に入れる"
   local rel
   while IFS= read -r rel; do
@@ -259,7 +324,7 @@ install_global_tasks() {
 }
 
 merge_settings() {
-  local settings="$CLAUDE_DIR/settings.json" hooks='{}' current new
+  local settings="$CLAUDE_DIR/settings.json" hooks='{}' current new base
   info "settings.json にマージ"
   if [ "$USE_GLOBAL_TASKS" = 1 ] && install_global_tasks; then
     hooks="$(cat "$SRC/extras/global-tasks/hooks.json")"
@@ -268,9 +333,12 @@ merge_settings() {
   if [ -s "$settings" ]; then
     current="$(jq . "$settings" 2>/dev/null)" || die "$(short "$settings") が JSON として読めません。直してから流し直してください"
   fi
+  base="$(jq --arg model "$MODEL" --argjson profile "$PROFILE" "
+    (if \$profile == 1 then $PROFILE_KEYS else . end)
+    | if \$model != \"\" then .model = \$model else . end" "$SRC/settings.base.json")"
   # hooks は配列なので、同じ command のものがなければ足す（2 回流しても重複しない）
-  new="$(jq --slurpfile base "$SRC/settings.base.json" --argjson hooks "$hooks" '
-    . * $base[0]
+  new="$(jq --argjson base "$base" --argjson hooks "$hooks" '
+    . * $base
     | reduce ($hooks | to_entries[]) as $e (.;
         .hooks[$e.key] = ((.hooks[$e.key] // []) as $cur
           | $cur + [ $e.value[] | select(. as $h | [$cur[].hooks[]?.command] | index($h.hooks[0].command) | not) ]))
@@ -374,8 +442,16 @@ finish() {
   if ! grep -qs '\.local/bin' "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.zshenv"; then
     todo "~/.zshrc に export PATH=\"\$HOME/.local/bin:\$PATH\" を足す（pdf-stamp・pdf-cover・claude がそこに入る）"
   fi
-  todo "claude を起動して /login する（Remote Control の自動起動にはログインが要る）"
-  todo "claude.ai のコネクタ（Gmail・Notion など）は claude.ai の設定で繋ぐ"
+  if [ "$PROFILE" = 1 ]; then
+    if [ -n "$LAUNCHER" ]; then
+      todo "$LAUNCHER を起動して /login する（$(short "$CLAUDE_DIR") は ~/.claude とは別のログイン）"
+    else
+      todo "CLAUDE_CONFIG_DIR=$(short "$CLAUDE_DIR") claude を起動して /login する"
+    fi
+  else
+    todo "claude を起動して /login する（Remote Control の自動起動にはログインが要る）"
+    todo "claude.ai のコネクタ（Gmail・Notion など）は claude.ai の設定で繋ぐ"
+  fi
   echo ""
   if [ "$DRY_RUN" = 1 ]; then
     info "試行のみ（上の「入れた」「退避」は予定。何も書き換えていません）"
@@ -389,8 +465,9 @@ finish() {
 
 main() {
   parse_args "$@"
+  setup_target
   # 一度入れた横断タスク台帳は、フラグを付け忘れても外さない（スクリプトだけ消えてフックが残るのを防ぐ）
-  if [ "$USE_GLOBAL_TASKS" = 0 ] && [ -f "$CLAUDE_DIR/global-tasks/config.env" ] &&
+  if [ "$PROFILE" = 0 ] && [ "$USE_GLOBAL_TASKS" = 0 ] && [ -f "$CLAUDE_DIR/global-tasks/config.env" ] &&
     grep -qs 'global-tasks/session-start.sh' "$CLAUDE_DIR/settings.json"; then
     USE_GLOBAL_TASKS=1
   fi

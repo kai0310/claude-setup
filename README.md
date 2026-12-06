@@ -39,6 +39,23 @@ curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.s
 | `--no-mcp` | MCP サーバーを入れない |
 | `--with-global-tasks` | 横断タスク台帳（Notion）のフックを入れる。先に `~/.claude/global-tasks/config.env` を用意する（`extras/global-tasks/config.env.example` を参照） |
 
+## 別の設定ディレクトリ（別アカウント・別モデル用）
+
+`CLAUDE_CONFIG_DIR` で `~/.claude` とは別のログイン・設定を使い分けているときは、その設定ディレクトリにも入れられる。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.sh \
+  | bash -s -- --config-dir=~/.claude-work --model=opus --name=claude-work
+```
+
+| オプション | 内容 |
+| --- | --- |
+| `--config-dir=DIR` | DIR の `settings.json` に、権限（bypass）・Remote Control・テーマだけを入れる。スキル・エージェント・プラグイン・MCP・横断タスク台帳は入れない |
+| `--model=MODEL` | `settings.json` の `model` をこれにする |
+| `--name=NAME` | `~/.local/bin/NAME` に、DIR の設定と MODEL で `claude` を開くコマンドを作る |
+
+入れたあと `NAME` を起動して `/login` する（`~/.claude` とは別のログインになる）。
+
 ## 入れたあとの手順
 
 1. `claude` を起動して `/login` する。Remote Control の自動起動にはログインが必要

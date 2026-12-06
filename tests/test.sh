@@ -98,7 +98,34 @@ check "退避される" sh -c "ls '$T'/.claude/backups/*/skills/gone/SKILL.md"
 echo "6. 不明なオプションは分かるエラーで止まる"
 check "メッセージが出る" sh -c "bash '$ROOT/install.sh' --bogus 2>&1 | grep -q '不明なオプション: --bogus'"
 
-echo "7. 壊れた settings.json では止まる"
+echo "7. 別の設定ディレクトリ（--config-dir）"
+P="$T/.claude-alt"
+mkdir -p "$P" && echo '{"model":"old","foo":1}' >"$P/settings.json"
+main_before="$(cd "$T/.claude" && find . -type f ! -path './backups/*' -exec cksum {} + | sort)"
+: >"$T/claude-calls.log"
+run --dry-run --config-dir="$P" --model=alt-model --name=claude-alt
+check "dry-run では settings.json がそのまま" jq -e '.model == "old"' "$P/settings.json"
+check "dry-run ではコマンドを作らない" test ! -e "$T/.local/bin/claude-alt"
+run --config-dir=~/.claude-alt --model=alt-model --name=claude-alt
+check "model が --model になる" jq -e '.model == "alt-model"' "$P/settings.json"
+check "権限・Remote Control が入る" jq -e '.permissions.defaultMode == "bypassPermissions" and .remoteControlAtStartup == true' "$P/settings.json"
+check "パスを含むキー（statusLine）は入れない" jq -e 'has("statusLine") | not' "$P/settings.json"
+check "既存のキーは残る" jq -e '.foo == 1' "$P/settings.json"
+check "スキルは入れない" test ! -e "$P/skills"
+check "~/.claude は変わらない" test "$(cd "$T/.claude" && find . -type f ! -path './backups/*' -exec cksum {} + | sort)" = "$main_before"
+check "プラグイン・MCP の claude を呼ばない" test ! -s "$T/claude-calls.log"
+check "起動用のコマンドができる" test -x "$T/.local/bin/claude-alt"
+# shellcheck disable=SC2016 # $HOME を文字どおり探す
+check "起動用のコマンドは \$HOME からのパス" grep -qF 'CLAUDE_CONFIG_DIR="$HOME/.claude-alt"' "$T/.local/bin/claude-alt"
+"$T/.local/bin/claude-alt" --resume x >/dev/null
+check "起動用のコマンドが設定ディレクトリと model を渡す" grep -qxF "CLAUDE_CONFIG_DIR=$P --model alt-model --resume x" "$T/claude-calls.log"
+before="$(cat "$P/settings.json")"
+run --config-dir="$P" --model=alt-model --name=claude-alt
+check "2 回目は settings.json が変わらない" test "$(cat "$P/settings.json")" = "$before"
+check "2 回目はコマンドを入れ直さない" sh -c "! grep -q '入れた' '$T/out.log'"
+check "--name だけではエラー" sh -c "bash '$ROOT/install.sh' --no-brew --name=x 2>&1 | grep -q -- '--config-dir'"
+
+echo "8. 壊れた settings.json では止まる"
 echo '{broken' >"$S"
 check "失敗で終わる" sh -c "! bash '$ROOT/install.sh' --no-brew --no-plugins --no-mcp"
 
