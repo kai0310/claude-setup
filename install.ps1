@@ -414,6 +414,8 @@ function Merge-Settings {
     }
   }
   if ($Model) { Set-Prop $base 'model' $Model }
+  # Windows の Python はパイプへの出力を cp1252 などで書いて日本語で落ちる（pdf-stamp など）。UTF-8 モードにする
+  if ($script:IsWin -and -not $script:IsProfile) { Set-Prop $base 'env' ([pscustomobject]@{ PYTHONUTF8 = '1' }) }
 
   $current = New-Object psobject
   if ((Test-Path -LiteralPath $settings) -and (Get-Item -LiteralPath $settings).Length -gt 0) {

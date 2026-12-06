@@ -108,6 +108,7 @@ Mac 版との違い:
 - ステータスライン: bash のスクリプトなので、Git（Git Bash）があるときだけ入れる
 - PATH: 公式のインストーラーは PATH を変えないので、`~/.local/bin`（claude と pdf-stamp が入る）をユーザーの PATH に足す
 - MCP: `npx` を `cmd /c npx` で起動するように入れる
+- settings.json の `env` に `PYTHONUTF8=1` を入れる（Python がパイプへの出力を cp1252 などで書いて日本語で落ちるのを防ぐ。pdf-stamp など）
 - install.ps1 は BOM なしの UTF-8 なので、Windows PowerShell 5.1 で clone したファイルを `.\install.ps1` で直接流すと日本語が化ける。上の `irm` の形で流す
 
 ## 開発

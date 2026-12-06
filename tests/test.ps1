@@ -120,6 +120,7 @@ class P {
   $m = (Read-Json (P '.claude.json')).mcpServers
   Check 'MCP が JSON のまま渡る（chrome-devtools）' { $m.'chrome-devtools'.args -contains $cftExe }
   Check 'MCP が JSON のまま渡る（chrome-live）' { $m.'chrome-live'.args -contains '--autoConnect' }
+  if ($IsWin) { Check 'Windows では Python を UTF-8 モードにする（env.PYTHONUTF8）' { $j.env.PYTHONUTF8 -eq '1' } }
   if ($IsWin) { Check 'Windows では npx を cmd /c で起動する' { $m.'chrome-live'.command -eq 'cmd' -and $m.'chrome-live'.args[0] -eq '/c' } }
 
   Write-Host '3. 2 回目は何も変わらない'

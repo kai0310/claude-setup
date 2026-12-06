@@ -40,6 +40,8 @@ jobs:
       # pdf-stamp（uv の単体スクリプト）が Git Bash から動くか
       - name: pdf-stamp under Git Bash
         shell: pwsh
+        env:
+          PYTHONUTF8: "1" # install.ps1 が settings.json の env に入れるもの
         run: |
           python -m pip install --quiet uv
           & "$env:ProgramFiles\Git\bin\bash.exe" -c 'tools/bin/pdf-stamp --help'
