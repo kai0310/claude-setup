@@ -13,3 +13,36 @@ jobs:
       - run: brew install shellcheck shfmt
       - run: scripts/lint.sh
       - run: tests/test.sh
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: test (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\test.ps1
+      - name: test (PowerShell 7)
+        shell: pwsh
+        run: ./tests/test.ps1
+      # 実際の入口（irm で取ってスクリプトブロックで流す。取得・zip の展開・流し直しまで）を 5.1 で確かめる
+      - name: entry point (Windows PowerShell 5.1, dry-run)
+        shell: powershell
+        env:
+          CLAUDE_SETUP_REPO: ${{ github.repository }}
+          CLAUDE_SETUP_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          CLAUDE_SETUP_NO_USER_PATH: "1"
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $u = "https://raw.githubusercontent.com/$env:CLAUDE_SETUP_REPO/$env:CLAUDE_SETUP_REF/install.ps1"
+          $o = & ([scriptblock]::Create((irm $u))) -DryRun -NoWinget -NoClaude *>&1 | Out-String
+          Write-Host $o
+          # 「試行のみ」（日本語が化けずに出ているか）
+          if ($o -notmatch "\u8A66\u884C\u306E\u307F") { throw "dry-run did not finish (or Japanese output was garbled)" }
+      # pdf-stamp（uv の単体スクリプト）が Git Bash から動くか
+      - name: pdf-stamp under Git Bash
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1" # install.ps1 が settings.json の env に入れるもの
+        run: |
+          python -m pip install --quiet uv
+          & "$env:ProgramFiles\Git\bin\bash.exe" -c 'tools/bin/pdf-stamp --help'
+          if ($LASTEXITCODE -ne 0) { throw "pdf-stamp が動かない（$LASTEXITCODE）" }
