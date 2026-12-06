@@ -36,7 +36,7 @@ jobs:
           $o = & ([scriptblock]::Create((irm $u))) -DryRun -NoWinget -NoClaude *>&1 | Out-String
           Write-Host $o
           # 「試行のみ」（日本語が化けずに出ているか）
-          if ($o -notmatch '試行のみ') { throw 'dry-run の完了表示がない' }
+          if ($o -notmatch "\u8A66\u884C\u306E\u307F") { throw "dry-run did not finish (or Japanese output was garbled)" }
       # pdf-stamp（uv の単体スクリプト）が Git Bash から動くか
       - name: pdf-stamp under Git Bash
         shell: pwsh
