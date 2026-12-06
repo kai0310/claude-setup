@@ -1,6 +1,6 @@
 # claude-setup
 
-Claude Code の設定一式を、別の Mac に 1 コマンドで入れる。
+Claude Code の設定一式を、別の Mac や Windows に 1 コマンドで入れる（Windows は[下](#windows)）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kai0310/claude-setup/main/install.sh | bash
@@ -81,11 +81,41 @@ git diff                # 公開して困るものが入っていないか確か
 | `mcp.json` | `claude mcp add-json --scope user`。`${CHROME_FOR_TESTING}` は実行ファイルのパスに置き換わる |
 | `extras/global-tasks/` | `--with-global-tasks` のときだけ |
 
+## Windows
+
+PowerShell で流す（管理者でなくてよい）。
+
+```powershell
+irm https://raw.githubusercontent.com/kai0310/claude-setup/main/install.ps1 | iex
+```
+
+オプションを付けるときは、スクリプトブロックにして呼ぶ（`irm | iex` では渡せないため）。
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kai0310/claude-setup/main/install.ps1))) -DryRun
+```
+
+| オプション | 内容 |
+| --- | --- |
+| `-DryRun` | 何が変わるかを表示するだけで、何も書き換えない |
+| `-NoWinget` | winget で依存ツール（Git・jq・uv・Poppler）を入れない |
+| `-NoClaude` / `-NoPlugins` / `-NoMcp` | Mac 版の `--no-claude` などと同じ |
+| `-ConfigDir DIR` `-Model MODEL` `-Name NAME` | Mac 版の `--config-dir` などと同じ。起動用のコマンドは `~/.local/bin/NAME.cmd`（PowerShell・cmd 用）と `NAME`（Git Bash 用） |
+
+Mac 版との違い:
+
+- 入れないもの: macOS 専用のもの（new-session・restore-session・pdf-cover・devshare と `~/.claude/bin` のコマンド、横断タスク台帳）
+- ステータスライン: bash のスクリプトなので、Git（Git Bash）があるときだけ入れる
+- PATH: 公式のインストーラーは PATH を変えないので、`~/.local/bin`（claude と pdf-stamp が入る）をユーザーの PATH に足す
+- MCP: `npx` を `cmd /c npx` で起動するように入れる
+- install.ps1 は BOM なしの UTF-8 なので、Windows PowerShell 5.1 で clone したファイルを `.\install.ps1` で直接流すと日本語が化ける。上の `irm` の形で流す
+
 ## 開発
 
 ```bash
 scripts/lint.sh   # shellcheck・shfmt・JSON の検査
 tests/test.sh     # 一時的な HOME で install.sh を流して確かめる（claude と npx はスタブ）
+pwsh tests/test.ps1  # install.ps1 の同じ確かめ（Windows 固有の部分は Windows でだけ確かめる）
 ```
 
-push と pull request で GitHub Actions（macOS）が同じものを流す。
+push と pull request で GitHub Actions が、macOS で上の 2 つ、Windows（PowerShell 5.1 と 7）で `tests/test.ps1` を流す。

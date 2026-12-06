@@ -1,0 +1,2 @@
+# Windows で clone しても改行を LF のままにする（pdf-stamp などの #! が CRLF で壊れないように）
+* text=auto eol=lf
