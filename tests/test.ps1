@@ -190,3 +190,5 @@ class P {
 
 if ($script:Fail) { Write-Host '失敗あり'; exit 1 }
 Write-Host 'すべて ok'
+# 最後に流した子プロセスの終了コード（失敗を期待したもの）が残らないように
+exit 0
