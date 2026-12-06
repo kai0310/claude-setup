@@ -25,7 +25,8 @@ function Write-Utf8([string]$p, [string]$s) { [IO.File]::WriteAllText($p, $s, $U
 # install.ps1 を別のプロセスで流す。失敗したら出力を見せて止める（-Expect 'fail' なら失敗を期待）
 function Run {
   param([string]$Extra = '', [switch]$ExpectFail)
-  $cmd = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & ([scriptblock]::Create([IO.File]::ReadAllText('$Root/install.ps1', [Text.Encoding]::UTF8))) -Source '$Root' -NoWinget $Extra"
+  # 止まったときの理由は標準出力に書いて終了コード 1 にする（5.1 は標準エラー出力を CLIXML で渡してくるので頼らない）
+  $cmd = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; try { & ([scriptblock]::Create([IO.File]::ReadAllText('$Root/install.ps1', [Text.Encoding]::UTF8))) -Source '$Root' -NoWinget $Extra } catch { Write-Output ('FAILED: ' + `$_.Exception.Message); exit 1 }"
   $out = & $Shell -NoProfile -ExecutionPolicy Bypass -Command $cmd 2>&1 | Out-String
   $code = $LASTEXITCODE
   Write-Utf8 (P 'out.log') $out
